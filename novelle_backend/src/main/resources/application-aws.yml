@@ -1,4 +1,4 @@
-# SQL Server: AWS RDS (DB_HOST in novelle/.env). Redis: Redis on EC2 through the SSM tunnel
+# SQL Server: DB_HOST:DB_PORT from novelle/.env (the sqlserver container). Redis: Redis on EC2 through the SSM tunnel
 # (scripts/aws-tunnel.*), the same tunnel settings category_lab uses.
 spring:
   data:

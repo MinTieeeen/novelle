@@ -3,7 +3,7 @@
 #   .\scripts\db-seed.ps1          run database\seed\10 ... 90 as novelle_migrator
 #   .\scripts\db-seed.ps1 reset    delete ALL data (except Genre) so the seed can be run again
 #
-# Needs in novelle\.env: DB_HOST, MIGRATOR_PASSWORD and either DEMO_PASSWORD (a BCrypt hash is made from it with
+# Needs in novelle\.env: DB_HOST, DB_PORT (default 1433), MIGRATOR_PASSWORD and either DEMO_PASSWORD (a BCrypt hash is made from it with
 # Node + bcryptjs in a temporary folder) or DEMO_PASSWORD_HASH (a ready-made BCrypt hash, "$2a$10$...").
 param([string]$Action = "seed")
 $ErrorActionPreference = "Stop"
@@ -23,10 +23,13 @@ Get-Content $envFile -Encoding UTF8 | ForEach-Object {
 }
 foreach ($k in "DB_HOST", "MIGRATOR_PASSWORD") { if (-not $envVars[$k]) { throw "$k missing in novelle\.env" } }
 $env:SQLCMDPASSWORD = $envVars["MIGRATOR_PASSWORD"]
+$port = if ($envVars["DB_PORT"]) { $envVars["DB_PORT"] } else { "1433" }
+# sqlcmd (ODBC Driver 17 on Windows) cannot connect to the container by the name "localhost".
+$dbHost = if ($envVars["DB_HOST"] -eq "localhost") { "127.0.0.1" } else { $envVars["DB_HOST"] }
 
 function Invoke-Sql([string]$File, [string[]]$Extra = @()) {
     Write-Host "=== $File ==="
-    & sqlcmd -S "$($envVars['DB_HOST']),1433" -U novelle_migrator -d NovelleDB -C -b -l 30 -f 65001 -W -s "|" @Extra -i $File
+    & sqlcmd -S "$dbHost,$port" -U novelle_migrator -d NovelleDB -C -b -l 30 -f 65001 -W -s "|" @Extra -i $File
     if ($LASTEXITCODE -ne 0) { throw "sqlcmd failed on $File (exit code $LASTEXITCODE)" }
 }
 
@@ -45,7 +48,7 @@ if (-not $hash) {
         Push-Location $tmp
         & npm init -y *> $null
         & npm install bcryptjs@2.4.3 --silent --no-audit --no-fund *> $null
-        $hash = (& node -e 'console.log(require("bcryptjs").hashSync(process.argv[1], 10))' $envVars["DEMO_PASSWORD"]).Trim()
+        $hash = (& node -e 'console.log(require(''bcryptjs'').hashSync(process.argv[1], 10))' $envVars["DEMO_PASSWORD"]).Trim()
         Pop-Location
     } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
 }
