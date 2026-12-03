@@ -41,6 +41,9 @@ logging:
   level:
     root: INFO
     com.novelle: DEBUG
+    # MyBatis' own statement log (==> Preparing / Parameters, <== Total). INFO hides it; the readable
+    # log of every statement and its result is app.sql-log below (logger com.novelle.sql).
+    com.novelle.mapper: ${MYBATIS_LOG_LEVEL:INFO}
 
 server:
   port: ${SERVER_PORT:8080}
@@ -132,6 +135,12 @@ app:
   # @Scheduled jobs (view flush, scheduled chapter publishing). Off in tests.
   jobs:
     enabled: ${JOBS_ENABLED:true}
+  # SQL log for demos (SqlLogInterceptor): each statement with its values, time and result table.
+  sql-log:
+    enabled: ${SQL_LOG_ENABLED:true}
+    max-rows: ${SQL_LOG_MAX_ROWS:10}
+    max-column-width: ${SQL_LOG_MAX_COLUMN_WIDTH:30}
+    max-value-length: ${SQL_LOG_MAX_VALUE_LENGTH:60}
   # Public catalog (F1): stories per home block, ratings needed to enter "top rated".
   catalog:
     home-size: ${CATALOG_HOME_SIZE:12}

@@ -57,7 +57,7 @@ def _run(report: CheckReport, group: str, name: str, fn: Callable[[], tuple[Stat
 
 
 def check_sqlserver(cfg: LabConfig, report: CheckReport) -> None:
-    group = "SQL Server (RDS)"
+    group = "SQL Server"
     holder: dict[str, SqlServer] = {}
 
     def connect() -> tuple[Status, str]:

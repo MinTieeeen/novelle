@@ -1,6 +1,6 @@
 # Novelle DBMS Lab (`category_lab`)
 
-The place where each team member implements their **research topic** for the assignment, on two DBMSs: **SQL Server** (AWS RDS, shared by the whole team) and **Redis**.
+The place where each team member implements their **research topic** for the assignment, on two DBMSs: **SQL Server** (2019 Express in Docker, one per member, same seeded data) and **Redis**.
 
 Experiments are written as small Python functions called **scenarios**. The lab takes care of the rest:
 - connecting to both DBMSs;
@@ -19,9 +19,11 @@ Requires **Docker Desktop**. Python and the ODBC driver do not need to be instal
 
 ```bash
 cd novelle
-cp .env.example .env          # fill in DB_HOST, the RDS passwords and GEMINI_API_KEY (ask the team lead)
-docker compose up -d          # start the local Redis
+cp .env.example .env          # fill in DB_ADMIN_PASSWORD, the login passwords, DEMO_PASSWORD, GEMINI_API_KEY
+docker compose up -d          # start SQL Server (sqlserver) and Redis
 docker compose --profile lab build
+# once: create and seed NovelleDB (from novelle_backend/, see its README section 4.4)
+#   .\scripts\db-setup.ps1   then   .\scripts\db-seed.ps1
 ```
 
 Every `lab` command runs **inside the lab container**. Open a shell in the container once and run the commands there:
@@ -32,7 +34,7 @@ docker compose --profile lab run --rm lab bash
 uv run lab check
 ```
 
-`lab check` must end with **Sẵn sàng** (ready): both RDS and Redis are reachable. A WARN on the Gemini line is fine; the AI is only used for the commentary in the report.
+`lab check` must end with **Sẵn sàng** (ready): both SQL Server and Redis are reachable. A WARN on the Gemini line is fine; the AI is only used for the commentary in the report.
 
 > Code edited on the host takes effect in the container immediately; no rebuild is needed.
 > To run a single command without opening a shell: `docker compose --profile lab run --rm lab uv run lab <command>`.
@@ -229,7 +231,7 @@ def _(ctx): ...
 
 | Call | Purpose |
 |---|---|
-| `ctx.sandbox_table("Story", "dbo.Story", where=, top=, primary_key=)` | Copies a table to `lab.<topic>__Story` and returns its name. **Mandatory when creating indexes or changing data**: RDS is the team's shared database |
+| `ctx.sandbox_table("Story", "dbo.Story", where=, top=, primary_key=)` | Copies a table to `lab.<topic>__Story` and returns its name. **Mandatory when creating indexes or changing data**: `dbo.*` must stay identical to the seed so every member measures the same data |
 | `fixtures.load_hashes(ctx.redis, rows, "story", "StoryId")` | Loads SQL rows as Hashes `lab:<topic>:story:<id>` (`from lab.framework import fixtures`) |
 | `fixtures.load_json(...)`, `fixtures.load_strings(...)` | Same, as RedisJSON documents / Strings holding JSON |
 
@@ -265,11 +267,11 @@ Additional inspection helpers (import when needed):
 
 ## 5. Measurement notes
 
-- **Only server-side time is measured.** The network between the host and RDS does not distort the results, so the two DBMSs are compared fairly.
+- **Only server-side time is measured.** The network between the lab container and the database does not distort the results, so the two DBMSs are compared fairly.
 - A `*` after a value means the measurement is **coarse relative to the value** (resolution above 10%). Differences smaller than the measurement resolution are reported as "equal within measurement error".
 - Statements that change data in `bench_sql`: always `inner=1`.
 - Never modify `dbo.*` tables: use `sandbox_table`. Redis keys always go through `ctx.redis.key(...)`.
-- `--target local` (default) uses the Redis in Docker on the host; `--target aws` uses the Redis on EC2 (the SSM tunnel must be open). SQL Server is always RDS. A report only uses runs of one target (the `--target` given, or `LAB_TARGET`), so results from the two environments are never mixed.
+- `--target local` (default) uses the Redis in Docker on the host; `--target aws` uses the Redis on EC2 (the SSM tunnel must be open). SQL Server is always the `sqlserver` container (`sqlserver:1433` inside the lab container). A report only uses runs of one target (the `--target` given, or `LAB_TARGET`), so results from the two environments are never mixed.
 - The read-then-write lost-update test demonstrates an application bug; present it as an illustration, not as a ranking of the DBMSs.
 
 ---
@@ -327,7 +329,7 @@ Append `--help` to any command for all of its options.
 
 | Symptom | Fix |
 |---|---|
-| `lab check` fails on SQL Server | Check `DB_HOST` and the passwords in `novelle/.env` |
+| `lab check` fails on SQL Server | `docker compose ps`: `sqlserver` must be healthy; NovelleDB must exist (`db-setup`, `db-seed`); check the passwords in `novelle/.env` |
 | `lab check --target aws` fails on Redis | The SSM tunnel to the Redis on EC2 is not open |
 | `no Redis command was recorded` | The function passed to `bench_redis` does not use the client `r` it receives |
 | A scenario is `skipped` | It does not support the current target, or it needs `--allow-destructive` |
