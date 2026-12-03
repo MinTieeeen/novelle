@@ -17,15 +17,15 @@ def write(path: Path, text: str) -> Path:
 @pytest.fixture
 def files(tmp_path: Path) -> EnvFiles:
     """The real committed defaults (novelle/.env.example) + a test novelle/.env."""
-    local = write(tmp_path / ".env", "DB_HOST=rds.example\nMIGRATOR_PASSWORD=m1\nRO_PASSWORD=r1\n"
+    local = write(tmp_path / ".env", "DB_HOST=db.example\nMIGRATOR_PASSWORD=m1\nRO_PASSWORD=r1\n"
                                      "LAB_AWS_REDIS_PASSWORD=from-lab-env\nGEMINI_API_KEY=k\n"
-                                     "LAB_SQL_PORT=\n")                       # empty line must not wipe the default
+                                     "DB_PORT=\n")                       # empty line must not wipe the default
     return replace(ENV_FILES, local=local)
 
 
 def test_defaults_come_from_env_example(files):
     cfg = load_config(environ={}, files=files)
-    assert (cfg.sql.host, cfg.sql.port, cfg.sql.user, cfg.sql.password) == ("rds.example", 1433, "novelle_migrator", "m1")
+    assert (cfg.sql.host, cfg.sql.port, cfg.sql.user, cfg.sql.password) == ("db.example", 14330, "novelle_migrator", "m1")
     assert cfg.sql.driver == "ODBC Driver 18 for SQL Server" and cfg.sql.login_timeout == 15
     assert str(files.defaults) in cfg.sources and cfg.target == "local"
 
@@ -72,8 +72,8 @@ def test_missing_values_raise(tmp_path: Path):
     nothing = EnvFiles(defaults=tmp_path / "none", local=tmp_path / "none")
     with pytest.raises(ConfigError, match="LAB_TARGET"):
         load_config(environ={}, files=nothing)
-    with pytest.raises(ConfigError, match="DB_HOST"):
-        load_config(environ={"MIGRATOR_PASSWORD": "x"}, files=replace(ENV_FILES, local=tmp_path / "none"))
+    with pytest.raises(ConfigError, match="MIGRATOR_PASSWORD"):      # host and port have defaults, secrets do not
+        load_config(environ={}, files=replace(ENV_FILES, local=tmp_path / "none"))
     with pytest.raises(ConfigError, match="Unknown target"):
         load_config("prod", environ={}, files=nothing)
     assert EnvSource({"K": ""}, ()).optional("K") is None

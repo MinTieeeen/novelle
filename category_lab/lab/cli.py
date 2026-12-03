@@ -17,7 +17,7 @@ from lab.checks import run_checks
 from lab.config import ConfigError, LabConfig, load_config, mask
 from lab.framework import registry, runner
 
-app = typer.Typer(help="Novelle DBMS Lab: SQL Server (AWS RDS) vs Redis.", no_args_is_help=True,
+app = typer.Typer(help="Novelle DBMS Lab: SQL Server vs Redis.", no_args_is_help=True,
                   add_completion=False)
 console = Console()
 
@@ -129,7 +129,7 @@ def run(topic: str = typer.Argument(..., help="id topic (vd. indexing) hoặc 'a
             console.print(f"[bold red]Không nạp được {t.folder.name}/{err}[/]")
 
     console.print(f"[bold]Chạy {sum(len(t.scenarios) for t in topics)} scenario[/] "
-                  f"(SQL Server = RDS, Redis = {cfg.target})")
+                  f"(SQL Server = {cfg.sql.host}:{cfg.sql.port}, Redis = {cfg.target})")
     result, run_dir = runner.run(topics, cfg, runner.RunOptions(allow_destructive=allow_destructive, repeat=repeat,
                                                                    keep=keep),
                                  listener=views.ProgressPrinter(console))
@@ -172,7 +172,7 @@ def clean(topic: str = typer.Argument(..., help="id topic, hoặc 'all' để xo
           target: str | None = TargetOption,
           sql: bool = typer.Option(True, "--sql/--no-sql"),
           redis: bool = typer.Option(True, "--redis/--no-redis")) -> None:
-    """Xoá dữ liệu lab còn sót: bảng sandbox lab.<topic>__* trên RDS và key lab:<topic>:* trên Redis."""
+    """Xoá dữ liệu lab còn sót: bảng sandbox lab.<topic>__* trên SQL Server và key lab:<topic>:* trên Redis."""
     cfg = _load(target)
     if topic != "all" and not maintenance.TOPIC_ID.match(topic):
         console.print(f"[bold red]id topic không hợp lệ:[/] {topic}")
