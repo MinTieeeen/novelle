@@ -36,7 +36,10 @@
 
     <!-- primary-key seek, runs on every authenticated request -->
     <select id="findState" resultType="com.novelle.model.UserState">
-        SELECT UserId, Role, Status, BanReason
+        SELECT UserId
+               , Role
+               , Status
+               , BanReason
         FROM dbo.[User]
         WHERE UserId = #{userId}
     </select>
