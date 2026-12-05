@@ -1,4 +1,4 @@
-# SQL Server: AWS RDS (DB_HOST in novelle/.env). Redis: Redis Stack from novelle/docker-compose.yml.
+# SQL Server: DB_HOST:DB_PORT from novelle/.env (the sqlserver container). Redis: Redis Stack from novelle/docker-compose.yml.
 spring:
   data:
     redis:

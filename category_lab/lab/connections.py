@@ -1,6 +1,6 @@
 """Thin wrappers around pyodbc and redis-py used by every scenario.
 
-SqlServer  one autocommit connection to RDS + helpers (query, scalar, exec, exec_file with GO batches).
+SqlServer  one autocommit connection to SQL Server + helpers (query, scalar, exec, exec_file with GO batches).
            `new_connection()` opens extra connections for concurrency scenarios. On a connection opened
            with autocommit=False, statements stay in one transaction until commit() / rollback()
            (closing the connection without commit() rolls back).

@@ -1,14 +1,38 @@
-# Local environment for Novelle. SQL Server is the shared AWS RDS instance; every setting and secret is in
-# the single novelle/.env (template: .env.example), also read by compose for ${...}. This file only provides:
-#   redis  Redis Stack (RediSearch + RedisJSON + RedisInsight), configured like the Redis on EC2
-#   lab    Python image for category_lab (ODBC Driver 18, sqlcmd, redis-cli, uv), started on demand
+# Local environment for Novelle. Every setting and secret is in the single novelle/.env
+# (template: .env.example), also read by compose for ${...}. Services:
+#   sqlserver  SQL Server 2019 Express + Full-Text Search (replaces the former AWS RDS instance)
+#   redis      Redis Stack (RediSearch + RedisJSON + RedisInsight), configured like the Redis on EC2
+#   lab        Python image for category_lab (ODBC Driver 18, sqlcmd, redis-cli, uv), started on demand
 #
-#   docker compose up -d                                     start redis
+#   docker compose up -d                                     start sqlserver + redis
 #   docker compose --profile lab run --rm lab <command>      run a command in the lab image
 # See docker/README.md.
 name: novelle
 
 services:
+  sqlserver:
+    build:
+      context: docker/sqlserver
+    image: novelle-sqlserver:2019
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Express                  # same edition as the former RDS instance (1410 MB buffer pool, 4 cores)
+      MSSQL_SA_PASSWORD: ${DB_ADMIN_PASSWORD:?set DB_ADMIN_PASSWORD in novelle/.env}
+      MSSQL_MEMORY_LIMIT_MB: ${DB_MEMORY_LIMIT_MB:-2048}
+      MSSQL_AGENT_ENABLED: "false"        # scheduled work is a Spring @Scheduled job, as on RDS Express
+      TZ: Etc/UTC
+    ports:
+      - "127.0.0.1:${DB_PORT:-14330}:1433"   # this machine only; not 1433, which a local SQLEXPRESS may use
+    volumes:
+      - mssql-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -Q 'SELECT 1' > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
   redis:
     image: redis/redis-stack:7.4.0-v3
     environment:
@@ -24,7 +48,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-    restart: unless-stopped
+    restart: no
 
   lab:
     profiles: [lab]
@@ -36,6 +60,8 @@ services:
       - path: .env                        # the single settings file: RDS, lab, Gemini
         required: true
     environment:
+      DB_HOST: sqlserver                  # inside the compose network; the host uses localhost:${DB_PORT}
+      DB_PORT: "1433"
       LAB_LOCAL_REDIS_HOST: redis
       LAB_LOCAL_REDIS_PORT: "6379"
       # The SSM tunnel to the Redis on EC2 runs on the host (scripts/aws-tunnel.*), port 16379.
@@ -52,12 +78,15 @@ services:
       - lab-venv:/opt/venv
       - uv-cache:/root/.cache/uv
     depends_on:
+      sqlserver:
+        condition: service_healthy
       redis:
         condition: service_healthy
     stdin_open: true
     tty: true
 
 volumes:
+  mssql-data:
   redis-data:
   lab-venv:
   uv-cache:

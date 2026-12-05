@@ -1,9 +1,9 @@
-"""Lab configuration: SQL Server (always AWS RDS), Redis (local or aws) and the LLM used by `lab report`.
+"""Lab configuration: SQL Server (the `sqlserver` service of docker-compose), Redis (local or aws) and the LLM used by `lab report`.
 
 Every setting lives in ONE file shared by the whole project, novelle/.env (backend scripts, docker
 compose and the lab all read it); no value is hard-coded here. Layers, highest priority first:
   1. real environment variables   docker compose sets some of them for the lab container
-  2. novelle/.env                  secrets (RDS passwords, GEMINI_API_KEY) and local values
+  2. novelle/.env                  secrets (SQL passwords, GEMINI_API_KEY) and local values
   3. novelle/.env.example          committed template: every key with its default (non-secret) value
 So a key added to .env.example works for everyone at once.
 
@@ -11,7 +11,7 @@ Where things are:
   lab/env.py    reading the .env layers (EnvSource), ConfigError
   lab/config.py SQL Server and Redis settings, LabConfig, load_config        (this file)
   lab/llm/      LLM settings: base class, one module per provider (gemini.py), registry
-`--target` only switches Redis: SQL Server is the shared RDS instance in both cases.
+`--target` only switches Redis: SQL Server is DB_HOST:DB_PORT (sqlserver:1433 inside the lab container).
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ class EnvKey(StrEnum):
     DB_HOST = "DB_HOST"
     SQL_USER = "LAB_SQL_USER"
     SQL_PASSWORD = "LAB_SQL_PASSWORD"                # optional override of the per-login password below
-    SQL_PORT = "LAB_SQL_PORT"
+    SQL_PORT = "DB_PORT"                             # shared with the backend and the db-*.ps1|.sh scripts
     SQL_DATABASE = "LAB_SQL_DATABASE"
     ODBC_DRIVER = "LAB_ODBC_DRIVER"
     SQL_LOGIN_TIMEOUT_S = "LAB_SQL_LOGIN_TIMEOUT_S"
@@ -100,7 +100,7 @@ class SqlServerConfig:
                    app_name=env.text(EnvKey.SQL_APP_NAME))
 
     def connection_string(self) -> str:
-        # RDS uses a certificate the client does not trust by default; same as `sqlcmd -C`.
+        # SQL Server uses a self-signed certificate the client does not trust by default; same as `sqlcmd -C`.
         return (
             f"DRIVER={{{self.driver}}};SERVER={self.host},{self.port};DATABASE={self.database};"
             f"UID={self.user};PWD={{{self.password}}};Encrypt=yes;TrustServerCertificate=yes;"

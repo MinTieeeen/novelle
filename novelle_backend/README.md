@@ -1,8 +1,8 @@
 # Novelle Backend
 
-REST API for **Novelle**, a web platform for reading and writing serialized stories, built for the HK261 DBMS assignment. It uses **Microsoft SQL Server** as the system of record and **Redis** for caching, view counting, draft autosave, sessions, rate limiting and distributed locks.
+REST API for **Novelle**, a web platform for reading and writing serialized stories, built for the HK261 DBMS assignment. It uses **Microsoft SQL Server 2019** as the system of record and **Redis** for caching, view counting, draft autosave, sessions, rate limiting and locks.
 
-The data model, business rules and Redis key design are specified in [`../docs/data-dictionary.md`](../docs/data-dictionary.md). The AWS setup (RDS + Redis on EC2) is in [`../docs/deploy-aws.md`](../docs/deploy-aws.md).
+Both run locally in Docker (`novelle/docker-compose.yml`). The data model, business rules and Redis key design are specified in [`../../docs/data-dictionary.md`](../../docs/data-dictionary.md).
 
 ---
 
@@ -27,7 +27,7 @@ The platform has three roles. A new account is always `READER`. A reader becomes
 | F13 | Platform statistics dashboard | ADMIN | `/api/admin/stats/**` |
 | — | Register, log in, log out, profile | All | `/api/auth/**`, `/api/me` |
 
-The full, always-current endpoint list is served by Swagger UI (see [Section 4.6](#46-verify)).
+The full, always-current endpoint list is served by Swagger UI (see [section 4.7](#47-verify)).
 
 ---
 
@@ -36,20 +36,20 @@ The full, always-current endpoint list is served by Swagger UI (see [Section 4.6
 | Area | Technology |
 |---|---|
 | Language and runtime | Java 21 |
-| Framework | Spring Boot 3.5.x: Spring Web, Validation, Security, Data Redis, Session Data Redis |
+| Framework | Spring Boot 3.5.x: Web, Validation, Security, Actuator, Data Redis, Session Data Redis |
 | Database access | **MyBatis** (`mybatis-spring-boot-starter`): mapper interfaces + XML mappers with hand-written SQL, dynamic SQL, stored procedure calls |
 | Transactions | Spring `@Transactional` with `DataSourceTransactionManager` |
-| Database | Microsoft SQL Server 2019 (Amazon RDS for SQL Server Express; a local Docker `mssql/server:2019-latest` also works), JDBC driver `mssql-jdbc` |
-| Schema management | Plain SQL scripts in `database/`, run with `sqlcmd` (no migration tool for now) |
-| Cache and realtime data | Redis Stack via Lettuce |
+| Database | Microsoft SQL Server 2019 Express + Full-Text Search, in Docker (image built from `novelle/docker/sqlserver/Dockerfile`); JDBC driver `mssql-jdbc` |
+| Schema management | Plain SQL scripts in `database/`, run with `sqlcmd` (no migration tool) |
+| Mock data | Plain SQL scripts in `database/seed/` (no Java seeder) |
+| Cache and realtime data | Redis Stack 7.4 via Lettuce |
 | Password hashing | BCrypt |
 | HTML sanitizing | jsoup (chapter content allowlist) |
-| Mock data | Datafaker (`vi` locale, fixed seed) + `SQLServerBulkCopy` |
 | API docs | springdoc-openapi (Swagger UI) |
 | Build | Maven (wrapper included) |
-| Tests | JUnit 5, Spring Boot Test, Testcontainers (SQL Server, Redis) |
+| Tests | JUnit 5, Mockito, AssertJ, Spring Boot Test (MockMvc) |
 
-**Why MyBatis:** the assignment is about comparing database behavior, so the SQL each feature runs should be visible and controllable. MyBatis keeps every statement in an XML file, where it can be copied into SSMS, examined with an execution plan, and quoted in the report. It also maps directly onto the stored procedures, `ROWVERSION` checks and multi-condition search that the design relies on.
+**Why MyBatis:** the assignment is about comparing database behaviour, so the SQL each feature runs should be visible and controllable. MyBatis keeps every statement in an XML file, where it can be copied into SSMS, examined with an execution plan and quoted in the report. It also maps directly onto the stored procedures, `ROWVERSION` checks and multi-condition search that the design relies on.
 
 ---
 
@@ -60,59 +60,72 @@ The code is organized **by layer**. Each layer package (`controller`, `service`,
 ```
 novelle_backend/
 ├─ pom.xml
-├─ mvnw, mvnw.cmd                    Maven wrapper
+├─ mvnw, mvnw.cmd                     Maven wrapper
 ├─ database/
-│  ├─ bootstrap/                     Database and logins, run once as the RDS master user
-│  ├─ schema/                        01_tables … 07_reference_data, run in file-name order
-│  ├─ queries/                       99_check_invariants.sql
-│  └─ seed/                          10_corpus … 90_finalize, 99_reset
+│  ├─ bootstrap/                      run once as sa
+│  │  ├─ 00_create_database.sql       NovelleDB (collation Vietnamese_100_CI_AI, Query Store on)
+│  │  └─ 01_create_logins_users.sql   logins novelle_migrator / novelle_app / novelle_readonly
+│  ├─ schema/                         run as novelle_migrator, in file-name order
+│  │  ├─ 01_tables.sql                the 18 tables
+│  │  ├─ 02_indexes.sql               secondary and filtered unique indexes
+│  │  ├─ 03_fulltext.sql              catalog ftc_Novelle, full-text index on Story (Vietnamese word breaker)
+│  │  ├─ 04_views.sql                 vw_PublicStory, vw_AuthorStats
+│  │  ├─ 05_procedures.sql            sp_PublishChapter, sp_ApproveAuthorRequest, sp_FlushViews, …
+│  │  ├─ 06_triggers.sql              derived counters, chapter revisions
+│  │  └─ 07_reference_data.sql        the 20 genres
+│  ├─ seed/                           10_corpus … 90_finalize (mock data), 99_reset (delete all data)
+│  └─ queries/                        99_check_invariants.sql, 40_demo_approve_race.sql
 ├─ scripts/
-│  └─ db-seed.ps1 / .sh              Loads (or resets) the mock data
+│  ├─ db-setup.ps1 / .sh              creates the database, logins and schema
+│  └─ db-seed.ps1 / .sh               loads (or resets) the mock data
 └─ src/
    ├─ main/
    │  ├─ java/com/novelle/
    │  │  ├─ NovelleApplication.java
-   │  │  ├─ config/                  Security, Redis, Session, CORS, scheduling, OpenAPI, MyBatis, Web MVC
-   │  │  ├─ controller/              REST controllers (AuthController, MeController, StoryController, …)
-   │  │  ├─ service/                 Business rules and transactions (AuthService, StoryService, …)
-   │  │  ├─ mapper/                  MyBatis @Mapper interfaces (UserMapper, StoryMapper, …)
-   │  │  ├─ model/                   Row objects (AppUser, Story, Chapter, …)
-   │  │  ├─ dto/                     Request and response records
-   │  │  ├─ exception/               ApiError, ApiException, ErrorCode, GlobalExceptionHandler
+   │  │  ├─ config/                   Security, CORS, scheduling, OpenAPI, Web MVC
+   │  │  ├─ controller/               REST controllers (AuthController, StoryController, …)
+   │  │  ├─ service/                  Business rules and transactions (AuthService, StoryService, …)
+   │  │  ├─ mapper/                   MyBatis @Mapper interfaces (UserMapper, StoryMapper, …)
+   │  │  ├─ model/                    Row objects (AppUser, Story, Chapter, …)
+   │  │  ├─ dto/                      Request and response records
+   │  │  ├─ exception/                ApiError, ApiException, ErrorCode, GlobalExceptionHandler
    │  │  └─ infrastructure/
-   │  │     ├─ security/             SessionUser, CurrentUser, UserStatusFilter, JSON 401/403 handlers
-   │  │     ├─ mybatis/              Type handlers (ROWVERSION ↔ Base64, TVP for sp_FlushViews)
-   │  │     ├─ cache/                CacheService (cache-aside) and CacheKeys
-   │  │     ├─ ratelimit/            @RateLimited annotation and Redis-backed interceptor
-   │  │     ├─ views/                ViewCounterService (Redis INCR) and ViewFlushJob (sp_FlushViews)
-   │  │     ├─ jobs/                 ScheduledPublisher + ScheduledPublishJob (sp_PublishScheduled)
-   │  │     └─ html/                 HtmlSanitizer (jsoup allowlist), WordCounter, SlugGenerator
+   │  │     ├─ security/              SessionUser, CurrentUser, UserStatusFilter, JSON 401/403 handlers
+   │  │     ├─ mybatis/               Type handlers (ROWVERSION, TVP for sp_FlushViews)
+   │  │     ├─ cache/                 CacheService (cache-aside), CacheKeys, RedisLockService
+   │  │     ├─ ratelimit/             @RateLimited annotation and Redis-backed interceptor
+   │  │     ├─ views/                 View counters on Redis and their flush to SQL Server
+   │  │     ├─ jobs/                  ScheduledPublisher + ScheduledPublishJob (sp_PublishScheduled)
+   │  │     └─ html/                  HtmlSanitizer (jsoup allowlist), WordCounter, SlugGenerator
    │  └─ resources/
-   │     ├─ application.yml          Shared settings, including MyBatis configuration
-   │     ├─ application-local.yml    RDS + Redis from docker compose
-   │     ├─ application-aws.yml      RDS + Redis on EC2 through the SSM tunnel
-   │     └─ mapper/                  MyBatis XML mappers (AuthMapper.xml, UserMapper.xml, StoryMapper.xml, …)
-   └─ test/java/com/novelle/        Unit and web-slice tests
+   │     ├─ application.yml           shared settings (datasource, MyBatis, limits, TTLs)
+   │     ├─ application-local.yml     Redis from docker compose (default profile)
+   │     ├─ application-aws.yml       Redis on EC2 through the SSM tunnel
+   │     ├─ mapper/                   MyBatis XML mappers (25 files)
+   │     └─ redis/                    Lua scripts (views-record, views-drain, views-restore, lock-release)
+   └─ test/java/com/novelle/
+      ├─ service/, infrastructure/, dto/, exception/   unit tests (no database, no Redis)
+      └─ integration/                 API tests on the real database and Redis, rolled back
 ```
 
 ### What each package does
 
 | Package | Responsibility |
 |---|---|
-| `config` | Builds the security filter chain, session cookie, CSRF, CORS, `RedisTemplate` serializers, scheduler thread pool, OpenAPI metadata and the Web MVC interceptors. |
+| `config` | Builds the security filter chain, session cookie, CSRF, CORS, `RedisTemplate` serializers, scheduler, OpenAPI metadata and the Web MVC interceptors. |
 | `controller` | Maps HTTP to service calls and validates request DTOs. No business logic. |
-| `service` | Business rules RB1–RB16 and ownership checks (RB1, RB2), `@Transactional` boundaries, cache reads and evictions. |
+| `service` | Business rules RB1–RB16 and ownership checks, `@Transactional` boundaries, cache reads and evictions. |
 | `mapper` | MyBatis interfaces; the SQL is in the XML file of the same name. |
 | `model` | Plain Java objects that MyBatis maps rows into. |
 | `dto` | Request and response records sent over HTTP, plus `PageRequest` / `PageResponse`. |
-| `exception` | `ApiError` JSON format and `GlobalExceptionHandler` (validation, 401, 403, 404, 409, 429, stored-procedure error numbers). |
-| `infrastructure.security` | Session principal, current-user accessor, `UserStatusFilter` (see [Section 5.1](#51-request-pipeline)). |
-| `infrastructure.mybatis` | `RowVersionTypeHandler` and `ViewDeltaTableTypeHandler`. |
-| `infrastructure.cache` | `CacheService.getOrLoad(key, ttl, loader)` and `evict(...)`; all key names live in `CacheKeys`. |
-| `infrastructure.ratelimit` | Fixed-window counters (`rl:login`, `rl:register`, `rl:publish`, `rl:rating`) applied with `@RateLimited`. |
-| `infrastructure.views` | Counts views on Redis (Lua scripts in `resources/redis/`) and moves them to SQL Server every 60 seconds (`ViewFlusher`, `ViewFlushJob`). |
-| `infrastructure.jobs` | Scheduled tasks that replace SQL Server Agent, which RDS Express does not have. |
-| `infrastructure.html` | Sanitizes chapter HTML before it is saved. |
+| `exception` | `ApiError` JSON format and `GlobalExceptionHandler` (validation, 401, 403, 404, 409, 429, stored-procedure error numbers 50001–50007). |
+| `infrastructure.security` | Session principal, current-user accessor, `UserStatusFilter` (see [section 5.1](#51-request-pipeline)). |
+| `infrastructure.mybatis` | `RowVersion` type handler; `ViewDeltaBatchTypeHandler` (table-valued parameter of `sp_FlushViews`). |
+| `infrastructure.cache` | `CacheService.getOrLoad(key, ttl, loader)` and `evict(...)` (fail open); key names in `CacheKeys`; optional `RedisLockService` (`lock:*`). |
+| `infrastructure.ratelimit` | Fixed-window counters `rl:<name>:<ip or userId>` applied with `@RateLimited("<name>")`. |
+| `infrastructure.views` | Counts views on Redis (Lua scripts in `resources/redis/`) and moves them to SQL Server (`ViewFlusher`, `ViewFlushJob`). |
+| `infrastructure.jobs` | Scheduled publishing; Spring `@Scheduled` is used instead of SQL Server Agent, which Express does not have. |
+| `infrastructure.html` | Sanitizes chapter HTML before it is saved; word count; slugs. |
 
 ### MyBatis usage rules
 
@@ -123,9 +136,9 @@ novelle_backend/
 | Paging | `ORDER BY … OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY`, written in the SQL |
 | Joins (story detail, table of contents) | `<resultMap>` with `<association>` and `<collection>` |
 | Stored procedures | `<select statementType="CALLABLE">{call dbo.sp_PublishChapter(#{chapterId}, #{userId})}</select>` |
-| Optimistic locking | `UPDATE … WHERE ChapterId = #{id} AND RowVer = #{rowVersion}`; the mapper returns the affected row count, and 0 means conflict |
-| Column mapping | SQL Server columns are PascalCase (`StoryId`) and Java fields camelCase (`storyId`). MyBatis auto-mapping matches them case-insensitively; use explicit `<resultMap>`s only for nested results |
-| Parameters | Always `#{…}` (prepared statement). `${…}` is allowed only for whitelisted `ORDER BY` columns chosen in the service |
+| Optimistic locking | `UPDATE … WHERE … AND UpdatedAt = #{version}`; the mapper returns the affected row count, and 0 means conflict |
+| Column mapping | SQL Server columns are PascalCase (`StoryId`), Java fields camelCase (`storyId`). Auto-mapping matches them case-insensitively; explicit `<resultMap>`s only for nested results |
+| Parameters | Always `#{…}` (prepared statement). `${…}` only for whitelisted `ORDER BY` columns chosen in the service |
 
 ---
 
@@ -134,109 +147,123 @@ novelle_backend/
 ### 4.1 Prerequisites
 
 - JDK 21
-- Docker Desktop (for local SQL Server and Redis)
-- `sqlcmd` (mssql-tools18), to run the database scripts
-- Optional: SSMS or Azure Data Studio, RedisInsight
-- For the AWS profile only: AWS CLI v2 and the Session Manager plugin (see `deploy-aws.md`, section 4)
+- Docker Desktop (runs SQL Server and Redis)
+- `sqlcmd` on the host (ODBC Driver 17/18 command-line tools), to run the database scripts
+- Node.js + npm, only if the demo password is given as plain text (`db-seed` makes its BCrypt hash)
+- Optional: SSMS or Azure Data Studio (`127.0.0.1,14330`), RedisInsight (<http://localhost:8001>)
 
-### 4.2 Environment variables
+### 4.2 Settings: one file, `novelle/.env`
 
-All settings of the project live in ONE file, `novelle/.env` (template: `novelle/.env.example`, shared with docker compose and category_lab). Copy the template to `novelle/.env` and fill in values. Secrets are read only from environment variables and are never written to `application*.yml`.
+Every part of the project (this backend, the `db-*` scripts, docker compose, category_lab) reads **`novelle/.env`**. Copy the committed template `novelle/.env.example` to `novelle/.env` and fill in the secrets; every non-secret key already has a working default there. `application.yml` imports the file (`optional:file:../.env[.properties]`), so Maven must be run from `novelle_backend/`. Secrets never go into `application*.yml`.
 
-| Variable | Example | Used by |
+| Variable | Default | Used by |
 |---|---|---|
-| `DB_URL` | `jdbc:sqlserver://localhost:1433;databaseName=NovelleDB;encrypt=true;trustServerCertificate=true` | Application |
-| `DB_USER` | `novelle_app` | Application |
-| `DB_PASSWORD` | — | Application |
-| `DB_ADMIN_USER`, `DB_ADMIN_PASSWORD` | `sa` locally, the master user on RDS | `db-bootstrap` |
-| `DB_MIGRATOR_PASSWORD`, `DB_APP_PASSWORD`, `DB_RO_PASSWORD` | — | Passwords given to the three logins by `db-bootstrap`; `db-apply-schema` runs as `novelle_migrator` |
-| `MSSQL_SA_PASSWORD` | — | `docker-compose.yml` only |
-| `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Application |
-| `REDIS_PASSWORD` | empty locally | Application (required on AWS) |
-| `APP_CORS_ORIGINS` | `http://localhost:5173` | CORS config |
-| `SEED_DEMO_PASSWORD` | — | Password given to the demo accounts by the seeder |
-| `CACHE_CHAPTER_TTL` | `30m` | `cache:chapter:{id}` (F4) |
-| `VIEWS_KEY_PREFIX`, `VIEWS_SEEN_TTL`, `VIEWS_ZONE` | `views:`, `30m`, `Asia/Ho_Chi_Minh` | View counters: key prefix, one view per viewer and chapter in this window, calendar day of a view |
-| `VIEWS_FLUSH_INTERVAL`, `VIEWS_FLUSH_BATCH`, `VIEWS_FLUSH_MAX_BATCHES` | `60s`, `1000`, `20` | `ViewFlushJob` |
-| `JOBS_ENABLED` | `true` | `false` turns off every `@Scheduled` job (view flush): only for tests and local checks, counters then stay in Redis |
-| `RL_PROGRESS_MAX`, `RL_PROGRESS_WINDOW` | `120`, `60s` | Rate limit of `PUT /api/reading-progress/{storyId}` per user |
-| `RL_RATING_MAX`, `RL_RATING_WINDOW` | `10`, `60s` | Rate limit of `PUT` / `DELETE /api/stories/{id}/ratings/me` per user |
-| `RL_FOLLOW_MAX`, `RL_FOLLOW_WINDOW` | `60`, `60s` | Rate limit of follow / unfollow (stories and authors) per user |
-| `RL_AUTHOR_REQUEST_MAX`, `RL_AUTHOR_REQUEST_WINDOW` | `3`, `1d` | Rate limit of `POST /api/author-requests` per user |
-| `READING_LIST_MAX_LISTS`, `READING_LIST_MAX_ITEMS` | `50`, `500` | Reading lists per user, stories per list |
-| `APP_DEMO_REDIS_LOCK`, `AUTHOR_REQUEST_LOCK_TTL` | `false`, `5s` | Optional Redis lock `lock:author-request:{id}` before approving / rejecting (concurrency demo only) |
+| `DB_HOST`, `DB_PORT`, `DB_NAME` | `127.0.0.1`, `14330`, `NovelleDB` | Datasource, `db-*` scripts, lab. Port 14330 avoids a local SQLEXPRESS on 1433 |
+| `DB_ADMIN_USER`, `DB_ADMIN_PASSWORD` | `sa`, — | `db-setup` (bootstrap). The password also becomes the `sa` password when the container is first created |
+| `MIGRATOR_PASSWORD`, `APP_PASSWORD`, `RO_PASSWORD` | — | Passwords of `novelle_migrator` (schema, seed), `novelle_app` (this application), `novelle_readonly` |
+| `DEMO_PASSWORD` or `DEMO_PASSWORD_HASH` | — | Password of every seeded account (`db-seed`) |
+| `DB_MEMORY_LIMIT_MB` | `2048` | Memory of the SQL Server container |
+| `REDIS_PORT`, `REDIS_INSIGHT_PORT` | `6379`, `8001` | Docker compose and the `local` profile |
+| `RL_*` | see template | Rate limits per endpoint (`RL_ENABLED=false` turns all off) |
+| `CACHE_*_TTL` | `1h`, `2m`, `10m`, `30m`, `5m` | Cache-aside TTLs (genres, home, story, chapter, admin stats) |
+| `VIEWS_*` | `views:`, `30m`, `Asia/Ho_Chi_Minh`, `60s`, … | View counters and their flush |
+| `JOBS_ENABLED` | `true` | `false` turns off every `@Scheduled` job (view flush, scheduled publishing): tests and local checks only |
+| `CATALOG_*`, `READING_LIST_*`, `STUDIO_*` | see template | Home blocks, reading-list limits, draft TTL, content size, scheduling window |
+| `APP_DEMO_REDIS_LOCK`, `AUTHOR_REQUEST_LOCK_TTL` | `false`, `5s` | Optional Redis lock before approving / rejecting an author request (concurrency demo only) |
+| `APP_CORS_ORIGINS`, `SERVER_PORT` | `http://localhost:5173`, `8080` | CORS, HTTP port (set as environment variables if needed) |
+
+Password policy: `DB_ADMIN_PASSWORD` and the three login passwords need 8+ characters with three of upper case, lower case, digit and symbol, and must not contain a single quote.
 
 ### 4.3 Spring profiles
 
-| Profile | Database and Redis | Use |
+Profiles only switch Redis; the database is always `DB_HOST:DB_PORT`.
+
+| Profile | Redis | Use |
 |---|---|---|
-| `local` | Docker on `localhost:1433` / `6379` | Daily development |
-| `aws` | RDS on `localhost:14330` / Redis on `localhost:16379` through SSM tunnels | Integration and demo against AWS |
-| `seed` | Combined with `local` or `aws` | Generates mock data, then exits |
+| `local` (default) | Redis Stack from docker compose, `localhost:${REDIS_PORT}` | Daily development |
+| `aws` | Redis Stack on the EC2 bastion through the SSM tunnel, `localhost:16379` | Only while that instance still exists |
 
-Main MyBatis settings in `application.yml`:
+### 4.4 First run
 
-```yaml
-mybatis:
-  mapper-locations: classpath:mapper/**/*.xml
-  type-aliases-package: com.novelle
-  type-handlers-package: com.novelle.infrastructure.mybatis
-  configuration:
-    default-statement-timeout: 30
-    jdbc-type-for-null: NULL
-```
-
-### 4.4 Database schema (no migration tool)
-
-The schema is managed by the SQL scripts in `database/` only. The application never creates or changes tables on startup.
-
-- **First setup:** run `db-bootstrap` once, then `db-apply-schema`.
-- **Changing the schema:** edit the relevant file in `database/schema/`, then recreate the local database with `db-apply-schema --reset` and reload mock data. Views, procedures and triggers use `CREATE OR ALTER`, so re-running `04`–`06` alone is enough when only they change.
-- **On RDS** (shared by the team): announce the change first, take a manual snapshot, then either apply a one-off `ALTER` script or run `db-apply-schema --reset` followed by the seeder.
-- A migration tool (for example Flyway) can be added later. `database/schema` would then become the baseline.
-
-### 4.5 Run locally
+From `novelle/`:
 
 ```bash
-# 1. Start SQL Server 2019 and Redis Stack
-cp ../.env.example ../.env      # then edit novelle/.env (the single settings file)
-docker compose up -d
-
-# 2. Create the database and logins, then the schema (once)
-./scripts/db-bootstrap.sh       # Windows: .\scripts\db-bootstrap.ps1
-./scripts/db-apply-schema.sh    # Windows: .\scripts\db-apply-schema.ps1
-
-# 3. Load mock data (the seeder exits when done)
-./mvnw spring-boot:run -Dspring-boot.run.profiles=local,seed -Dspring-boot.run.arguments=--seed.scale=small
-
-# 4. Start the API
-./mvnw spring-boot:run -Dspring-boot.run.profiles=local
+cp .env.example .env               # then fill in DB_ADMIN_PASSWORD, MIGRATOR/APP/RO_PASSWORD, DEMO_PASSWORD
+docker compose up -d               # sqlserver + redis; the first time builds the SQL Server + Full-Text image
+docker compose ps                  # wait until both are "healthy" (SQL Server needs ~20 s)
 ```
 
-Use `--seed.scale=medium` for demo-sized data (about 1,500 stories and 60,000 chapters). After seeding, run `database/queries/99_check_invariants.sql`; it must return no rows.
+From `novelle/novelle_backend/` (Windows PowerShell shown; Git Bash / Linux use the `.sh` scripts):
 
-### 4.6 Verify
+```powershell
+.\scripts\db-setup.ps1             # database, logins, schema 01..07 (idempotent, safe to re-run)
+.\scripts\db-seed.ps1              # mock data, ~20 s
+.\mvnw spring-boot:run             # API on http://localhost:8080 (profile local)
+```
 
+`db-setup` prints what it created: 18 tables, the full-text index with `language_id = 1066` (Vietnamese word breaker), 20 genres. `db-seed` loads about 200 users, 150 stories and 3,454 chapters (~130 MB) and prints the row count of every table.
+
+Check the data afterwards; this must return no rows:
+
+```bash
+sqlcmd -S 127.0.0.1,14330 -U novelle_readonly -P <RO_PASSWORD> -d NovelleDB -C -f 65001 -i database/queries/99_check_invariants.sql
+```
+
+Notes:
+
+- Use `127.0.0.1`, not `localhost`, with `sqlcmd` on Windows: ODBC Driver 17 cannot reach the container by that name. The `db-*` scripts translate `localhost` themselves.
+- Run the scripts from `novelle_backend/` (they `cd` there themselves); `sqlcmd` is always called with `-f 65001` because the scripts contain Vietnamese text.
+- Stop the app by PID on Windows: stopping `mvnw` leaves `java` listening on 8080.
+
+### 4.5 Daily use
+
+```bash
+docker compose up -d               # from novelle/: data stays in the volumes mssql-data and redis-data
+./mvnw spring-boot:run             # from novelle_backend/
+docker compose stop                # stop, keep the data
+```
+
+### 4.6 Database schema and data (no migration tool)
+
+The schema is managed by the SQL scripts in `database/` only; the application never creates or changes tables.
+
+| Task | How |
+|---|---|
+| Change a view, procedure or trigger | Edit `04`–`06` (`CREATE OR ALTER`), run `db-setup` again |
+| Change a table | Edit `01`/`02`, mirror it in the mappers and `docs/data-dictionary.md`, then rebuild (next row) |
+| Reload the mock data | `.\scripts\db-seed.ps1 reset` (deletes all rows except genres), then `.\scripts\db-seed.ps1` |
+| Rebuild everything from scratch | `docker compose down -v` (deletes the SQL Server and Redis volumes), `docker compose up -d`, `db-setup`, `db-seed` |
+
+Script rules: tables are created only `IF OBJECT_ID(...) IS NULL`; views, procedures and triggers use `CREATE OR ALTER`; no SQL Server Agent (scheduled work is a Spring `@Scheduled` job). A migration tool (for example Flyway) could take `database/schema` as its baseline later.
+
+### 4.7 Verify
+
+- Health check: <http://localhost:8080/actuator/health> → `{"status":"UP"}`
 - Swagger UI: <http://localhost:8080/swagger-ui.html>
-- Health check: <http://localhost:8080/actuator/health>
-- Log in with the seeded accounts `admin`, `author01`, `reader01` or `reader02`, using the password from `SEED_DEMO_PASSWORD`.
-
-### 4.7 Run against AWS
-
-1. Open both tunnels: `./scripts/aws-tunnel.sh` (RDS → `localhost:14330`, Redis → `localhost:16379`).
-2. Set `DB_URL` to port `14330`, and set `DB_PASSWORD` and `REDIS_PASSWORD`.
-3. `./mvnw spring-boot:run -Dspring-boot.run.profiles=aws`
-
-The RDS and Redis instances are shared by the whole team. Do not run the seeder, schema scripts or destructive demo scripts there without telling the team first.
+- Quick checks: `GET /api/genres` (20 genres), `GET /api/stories?q=tien` (full-text, accent-insensitive)
+- Seeded accounts (password = `DEMO_PASSWORD`): `admin`, `admin02`, `admin03` (ADMIN), `author01` … `author30` (AUTHOR; `author01` owns the demo stories), `reader01` (has follows, history, ratings, lists), `reader02` (no activity: demo of the whole author-request flow), `reader03` … `reader167`.
 
 ### 4.8 Tests and build
 
 ```bash
-./mvnw test        # unit tests + Testcontainers integration tests (Docker must be running)
-./mvnw package     # builds target/novelle-backend-*.jar
+./mvnw clean test      # needs sqlserver + redis running and the database seeded
+./mvnw package         # builds target/novelle-backend-*.jar
 ```
 
-Integration tests start SQL Server and Redis containers and create the schema by running the same `database/schema/*.sql` files, so tests always use the real schema. They cover the stored procedures under concurrency: two admins approving the same request, many users rating the same story, and two sessions saving the same chapter.
+- **Unit tests** (`service/`, `infrastructure/`, `dto/`, `exception/`): JUnit 5 + Mockito, no Spring context, no database.
+- **Integration tests** (`integration/*IntegrationTest`): `@SpringBootTest` + MockMvc + `@Transactional` against the real local database and Redis. Every SQL write is rolled back at the end of each test and the Redis keys a test creates are deleted, so the seeded data is not changed. Scheduled jobs are off (`TestProperties.JOBS_OFF`) and test view counters use the `it:views:` prefix.
+- Always use `clean`: classes compiled by the IDE in `target/` can otherwise cause "Unresolved compilation problem".
+
+### 4.9 Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `docker compose up` says `set DB_ADMIN_PASSWORD in novelle/.env` | The `sa` password is missing in `.env` |
+| SQL Server container exits right after starting | `DB_ADMIN_PASSWORD` does not meet the password policy; fix it, then `docker compose down -v` and start again |
+| `Login failed for user 'sa'` after changing `DB_ADMIN_PASSWORD` | The `sa` password is set only when the volume is created. Use the old password, or recreate the volume (`docker compose down -v`, loses the data) |
+| `sqlcmd`: "target machine actively refused it" / timeout | Container not healthy yet (`docker compose ps`), or `localhost` used instead of `127.0.0.1` |
+| Every request returns 500, log shows Redis connection errors | Redis is not running (`docker compose up -d redis`) |
+| Search returns nothing right after seeding | The full-text index populates in the background; wait a few seconds |
 
 ---
 
@@ -279,9 +306,9 @@ Sessions use the default (non-indexed) Spring Session Redis repository, so they 
 ### 5.2 Public read side (F1–F3): cache-aside
 
 1. `StoryService.getDetail(slug)` calls `CacheService.getOrLoad("cache:story:{id}", 10 min, loader)`.
-2. On a cache miss, the loader calls `StoryMapper.findDetailBySlug`, a join over Story, AuthorProfile, StoryGenre/Genre, StoryTag/Tag and Volume/Chapter, restricted to published data (`vw_PublicStory`). A `<resultMap>` with nested collections builds the result, and the JSON is stored in Redis.
+2. On a cache miss, the loader calls `StoryMapper.findDetailBySlug`, a join over Story, Author, StoryGenre/Genre, StoryTag/Tag and Volume/Chapter, restricted to published data (`vw_PublicStory`). A `<resultMap>` with nested collections builds the result, and the JSON is stored in Redis.
 3. Any write that changes the story (edit, publish, hide, new rating) evicts `cache:story:{id}` and, when needed, `cache:home`.
-4. Search (`GET /api/stories`) is never cached. `StorySearchMapper.search` adds `CONTAINSTABLE` full-text matching and each optional filter through `<if>` / `<foreach>`, then pages with `OFFSET … FETCH`.
+4. Search (`GET /api/stories`) is never cached. `StorySearchMapper.search` adds one `CONTAINSTABLE` per search term (prefix match, accent-insensitive catalog) and each optional filter through `<if>` / `<foreach>`, then pages with `OFFSET … FETCH`.
 
 ### 5.3 Reading a chapter (F4)
 
@@ -294,23 +321,24 @@ Spec: [`../../docs/module-reading.md`](../../docs/module-reading.md). `GET /api/
 
 ### 5.4 View counter flush (write-behind)
 
-`ViewFlushJob` calls `ViewFlusher.flush()` 60 seconds after the previous run ended (`fixedDelay`), and once more on a graceful shutdown. It exists only when `JOBS_ENABLED=true`; tests call `ViewFlusher` directly.
-1. `views-drain.lua` takes up to 1000 members with `SPOP views:dirty` and `GETDEL`s their counters in one script, so a view arriving meanwhile starts a new counter and several instances never flush the same counter.
+`ViewFlushJob` calls `ViewFlusher.flush()` `VIEWS_FLUSH_INTERVAL` after the previous run ended (`fixedDelay`), and once more on a graceful shutdown. It exists only when `JOBS_ENABLED=true`; tests call `ViewFlusher` directly.
+
+1. `views-drain.lua` takes up to `VIEWS_FLUSH_BATCH` members with `SPOP views:dirty` and `GETDEL`s their counters in one script, so a view arriving meanwhile starts a new counter and several instances never flush the same counter.
 2. The batch goes to `sp_FlushViews` as the table-valued parameter `dbo.ViewDeltaTable` (`ViewDeltaBatchTypeHandler` builds a `SQLServerDataTable` and calls `setStructured`). The procedure adds the values to `Story.ViewCount`, `Chapter.ViewCount` and `StoryViewDaily` in one transaction.
-3. If the call fails, `views-restore.lua` adds the counts back (`INCRBY` + `SADD`). If Redis itself is lost, at most about 60 seconds of views are lost; this is the documented RPO for this data.
+3. If the call fails, `views-restore.lua` adds the counts back (`INCRBY` + `SADD`). If Redis itself is lost, at most about one flush interval of views is lost; this is the documented RPO for this data.
 
 ### 5.5 Studio: writing and publishing chapters (F8–F10)
 
 Spec: [`../../docs/module-studio.md`](../../docs/module-studio.md).
 
-1. **Ownership:** `/api/studio/**` is AUTHOR only, and every query also filters `AuthorId = @me AND IsDeleted = 0` (`StudioOwnership`, RB1, RB2). A story, volume or chapter of someone else returns **404**, so its existence is not revealed.
-2. **Autosave:** the editor calls `PUT /api/studio/chapters/{id}/draft` every few seconds. The draft is stored only in the Redis hash `draft:{userId}:{chapterId}` (TTL 7 days), so typing does not create database writes.
+1. **Ownership:** `/api/studio/**` is AUTHOR only, and every query also filters `AuthorId = @me AND IsDeleted = 0` (RB1, RB2). A story, volume or chapter of someone else returns **404**, so its existence is not revealed.
+2. **Autosave:** the editor calls `PUT /api/studio/chapters/{id}/draft` every few seconds. The draft is stored only in the Redis hash `draft:{userId}:{chapterId}` (TTL `STUDIO_DRAFT_TTL`), so typing does not create database writes.
 3. **Save:** `PUT /api/studio/chapters/{id}` sends the content together with the `version` the client last loaded. `version` is `UpdatedAt`, not `RowVer`: `sp_FlushViews` and the follow / rating triggers change `RowVer` every minute, which would give false conflicts.
    - The HTML is sanitized with jsoup and the word count is computed.
    - In one `@Transactional` method (one connection): `sp_set_session_context 'user_id'`, then `StudioChapterMapper.updateContent` runs `UPDATE … WHERE UpdatedAt = #{version}`. 0 rows → **409 `STALE_DATA`**.
    - The `trg_Chapter_Revision` trigger stores the previous version in `ChapterRevision` (10 newest kept), and the Redis draft is deleted. A published chapter also runs `sp_RecalcStoryStats` and evicts its caches.
 4. **Publish now:** `POST /api/studio/chapters/{id}/publish` calls `sp_PublishChapter` through a `CALLABLE` statement. In one transaction it changes the chapter status, clears `ScheduledAt` and updates `Story.ChapterCount`, `WordCount`, `LastChapterAt` and, on the first publish, `PublishedAt` (RB9). The service then evicts the story and home caches. A story can be published (`DRAFT → PUBLISHED`) only once it has a published chapter; a story `HIDDEN` by an admin keeps its status.
-5. **Schedule:** the chapter is saved as `SCHEDULED` with `ScheduledAt`. `ScheduledPublishJob` calls `sp_PublishScheduled` every `STUDIO_PUBLISH_INTERVAL` (RB11), because RDS Express has no SQL Server Agent; the procedure reads due rows `WITH (UPDLOCK, READPAST)`, so instances never wait on each other.
+5. **Schedule:** the chapter is saved as `SCHEDULED` with `ScheduledAt`. `ScheduledPublishJob` calls `sp_PublishScheduled` every `STUDIO_PUBLISH_INTERVAL` (RB11), because SQL Server Express has no SQL Server Agent; the procedure reads due rows `WITH (UPDLOCK, READPAST)`, so instances never wait on each other.
 6. **Numbering:** new chapters and volumes get `MAX + 1` read `WITH (UPDLOCK, HOLDLOCK)` inside the `INSERT … SELECT`, so two concurrent inserts never collide on the unique index.
 7. **Revisions:** `GET .../revisions` lists previous versions; restoring one goes through the normal save, so the replaced text becomes a new revision, since `ChapterRevision` is append-only (RB10).
 8. **Dashboard:** `GET /api/studio/dashboard[/views|/stories|/followers]`: `vw_AuthorStats`, views per Vietnam day / month from `StoryViewDaily` (missing periods filled with 0), per-story stats with an "above my average rating" subquery, newest followers.
@@ -335,7 +363,7 @@ Spec: [`../../docs/module-library.md`](../../docs/module-library.md).
 **Library.**
 
 - **Follow** stories and authors: `PUT` / `DELETE` are idempotent (`INSERT … WHERE NOT EXISTS … WITH (UPDLOCK, HOLDLOCK)`); `trg_Follow` / `trg_AuthorFollow` keep `Story.FollowCount` / `Author.FollowerCount`. Only public stories can be followed; unfollowing works for hidden ones.
-- **Reading lists**: every write first locks the list row (`WITH (UPDLOCK)`, ownership check in the same statement), so `OrderNo = MAX + 1` and `ItemCount` (kept by the service) stay correct under concurrent writes. Reorder is one `UPDATE … FROM … JOIN (VALUES …)`. Private lists of other users answer 404; public ones are readable by anyone and listed on `GET /api/users/{username}/reading-lists`.
+- **Reading lists**: every write first locks the list row (`WITH (UPDLOCK)`, ownership check in the same statement), so `OrderNo = MAX + 1` and `ItemCount` stay correct under concurrent writes. Reorder is one `UPDATE … FROM … JOIN (VALUES …)`. Private lists of other users answer 404; public ones are readable by anyone and listed on `GET /api/users/{username}/reading-lists`.
 - **History**: `GET /api/library/history` lists the positions written by F4, public stories only.
 - The personal GETs under public paths (`/api/stories/*/follow`, `/api/stories/*/ratings/me`, `/api/authors/*/follow`) are listed as `authenticated()` in `SecurityConfig` before the public `/api/stories/**` rule.
 
@@ -343,23 +371,31 @@ Spec: [`../../docs/module-library.md`](../../docs/module-library.md).
 
 - **Ban or unban:** sets `Status`, `BanReason`, `BannedBy` and `BannedAt`. Admins cannot ban themselves, and the last active admin cannot be banned (RB16). The banned user's next request is rejected by `UserStatusFilter`.
 - **Moderation:** hide or unhide a story with a `HiddenReason`, soft delete a story (`sp_DeleteStory`), delete an abusive review. Each action evicts the related caches.
-- **Statistics:** read-only aggregate queries in `StatsMapper.xml` (views per day and month, stories per genre, users per role, authors above the platform average) using `GROUP BY`, `HAVING` and subqueries.
+- **Statistics:** read-only aggregate queries in `StatsMapper.xml` (views per day and month, stories per genre, users per role, authors above the platform average) using `GROUP BY`, `HAVING` and subqueries, cached for `CACHE_STATS_TTL`.
 
-### 5.9 Mock data seeder
+### 5.9 Mock data (SQL seed scripts)
 
-With the `seed` profile, `MockDataGenerator` runs once and exits:
-1. Generates users, author requests and profiles consistent with RB13 (each `AUTHOR` has exactly one `APPROVED` request and one profile).
-2. Generates stories, volumes, chapters and reader activity (follows, ratings, history, daily views) using a Zipf distribution, so a few "hot" stories get most of the activity.
-3. Bulk-loads large tables with `SQLServerBulkCopy` on a raw JDBC connection (faster than MyBatis batch inserts for tens of thousands of rows), then recalculates all derived columns with one SQL script.
-4. Uses a fixed random seed, so every run produces the same data. The DBMS Lab depends on this.
+`scripts/db-seed.ps1|.sh` runs `database/seed/10 … 90` as `novelle_migrator`:
+
+| Script | Content |
+|---|---|
+| `10_corpus.sql` | Helper schema `seed`: number table, reference "now", deterministic random function `fn_Rnd`, slug function, Vietnamese text corpus |
+| `20_users.sql` | 200 users: 3 admins, 30 authors (each with one `APPROVED` request and an `Author` row, RB13), 167 readers (4 banned); 46 author requests; all with the BCrypt hash of `DEMO_PASSWORD` |
+| `30_catalog.sql` | 150 stories (128 published, 15 draft, 7 hidden), genres, 60 tags, volumes |
+| `40_chapters.sql` | Chapters with generated HTML text (story 4 of `author01` has 2 scheduled and 1 draft chapter), older revisions |
+| `50_activity.sql` | Follows, ratings, reading history, reading lists, daily views (a few "hot" stories get most of the activity) |
+| `90_finalize.sql` | Recalculates every derived column (counters, averages), drops the `seed` schema, prints row counts |
+
+The data is deterministic, so every member gets the same database; the DBMS Lab relies on this. Long `NVARCHAR(MAX)` text is built in slices of 250 rows with `OPTION (RECOMPILE)` and joins against `seed.Nums` are capped with `TOP (200)`; this kept the scripts fast on small instances. `db-seed reset` runs `99_reset.sql` (`-v CONFIRM=YES`), which deletes all rows except genres and restarts the identity counters.
 
 ---
 
 ## 6. Conventions
 
-- Database tables and columns use PascalCase; Java fields and JSON use camelCase.
+- Database tables and columns use PascalCase (`[User]` in brackets); Java fields and JSON use camelCase.
 - All SQL lives in XML mappers or in `database/`; no SQL strings in Java code.
 - All timestamps are stored as `DATETIME2(3)` in UTC. Dates for Vietnam time are computed with `AT TIME ZONE 'SE Asia Standard Time'`.
-- `database/schema` is the single source of truth for the schema. A change to a table must be made there and mirrored in the affected mappers and in `data-dictionary.md`.
-- Every SQL script under `database/bootstrap` and `database/schema` must run unchanged on both local Docker and RDS (no `sysadmin`, no file paths, no SQL Agent).
-- No secrets in git: use `.env` locally and SQLCMD variables (`-v`) for the bootstrap scripts.
+- `database/schema` is the single source of truth for the schema. A change to a table is made there and mirrored in the affected mappers and in `data-dictionary.md`.
+- Procedures use `SET XACT_ABORT ON` and `BEGIN TRY / CATCH` with rollback and re-`THROW`; error numbers 50001–50007 are mapped to HTTP status codes in `GlobalExceptionHandler`.
+- Triggers handle sets of rows (`inserted` / `deleted` may hold many rows or none).
+- No secrets in git: they live only in `novelle/.env`, and the bootstrap scripts receive passwords as SQLCMD variables (`-v`).

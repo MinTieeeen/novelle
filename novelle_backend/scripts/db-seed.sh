@@ -4,7 +4,7 @@
 #   ./scripts/db-seed.sh           run database/seed/10 ... 90 as novelle_migrator
 #   ./scripts/db-seed.sh reset     delete ALL data (except Genre) so the seed can be run again
 #
-# Needs in novelle/.env:  DB_HOST, MIGRATOR_PASSWORD  and either DEMO_PASSWORD (a BCrypt hash is made from it with
+# Needs in novelle/.env:  DB_HOST, DB_PORT (default 1433), MIGRATOR_PASSWORD  and either DEMO_PASSWORD (a BCrypt hash is made from it with
 # Node + bcryptjs in a temporary folder) or DEMO_PASSWORD_HASH (a ready-made BCrypt hash, "$2a$10$...").
 # Nothing secret is written to the repository.
 set -euo pipefail
@@ -15,11 +15,13 @@ env_file=../.env
 set -a; . <(tr -d '\r' < "$env_file"); set +a
 : "${DB_HOST:?DB_HOST missing in novelle/.env}" "${MIGRATOR_PASSWORD:?MIGRATOR_PASSWORD missing in novelle/.env}"
 export SQLCMDPASSWORD="$MIGRATOR_PASSWORD"
+# sqlcmd (ODBC Driver 17 on Windows) cannot connect to the container by the name "localhost".
+[ "$DB_HOST" = localhost ] && DB_HOST=127.0.0.1
 
 run_sql() {   # run_sql <file> [sqlcmd -v args...]
   local file="$1"; shift
   echo "=== $file ==="
-  sqlcmd -S "$DB_HOST,1433" -U novelle_migrator -d NovelleDB -C -b -l 30 -f 65001 -W -s"|" "$@" -i "$file"
+  sqlcmd -S "$DB_HOST,${DB_PORT:-1433}" -U novelle_migrator -d NovelleDB -C -b -l 30 -f 65001 -W -s"|" "$@" -i "$file"
 }
 
 if [ "${1:-}" = "reset" ]; then

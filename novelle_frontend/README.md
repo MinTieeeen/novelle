@@ -149,7 +149,7 @@ novelle_frontend/
 ### 4.1 Prerequisites
 
 - Node.js 22 LTS and npm
-- The backend running on `http://localhost:8080` (see the backend README). It can use the `local` or `aws` profile; the frontend works the same either way.
+- The backend running on `http://localhost:8080` (see the backend README). It needs the `sqlserver` and `redis` containers of `novelle/docker-compose.yml` and a seeded `NovelleDB`.
 
 ### 4.2 Environment variables
 

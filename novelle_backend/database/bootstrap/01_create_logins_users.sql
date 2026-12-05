@@ -11,7 +11,7 @@
  *
  * | Login             | Rights                                                         | Used by                   |
  * |-------------------|----------------------------------------------------------------|---------------------------|
- * | novelle_migrator  | db_owner                                                       | schema scripts, seeder    |
+ * | novelle_migrator  | db_owner + server VIEW SERVER STATE                            | schema scripts, seeder, lab |
  * | novelle_app       | db_datareader, db_datawriter, EXECUTE on schema dbo            | the backend               |
  * | novelle_readonly  | db_datareader, SHOWPLAN, VIEW DATABASE STATE                   | team members, demos       |
  *
@@ -32,6 +32,15 @@ IF SUSER_ID(N'novelle_app') IS NULL
 GO
 IF SUSER_ID(N'novelle_readonly') IS NULL
     EXEC (N'CREATE LOGIN [novelle_readonly] WITH PASSWORD = N''$(RO_PASSWORD)'', CHECK_POLICY = ON');
+GO
+
+-- Server-level DMVs (sys.dm_os_performance_counters, sys.dm_tran_session_transactions, buffer pool...)
+-- read by category_lab, which connects as novelle_migrator. Local Docker server only (on RDS the master
+-- user cannot grant it).
+IF NOT EXISTS (SELECT 1 FROM sys.server_permissions sp
+        JOIN sys.server_principals p ON p.principal_id = sp.grantee_principal_id
+        WHERE p.name = N'novelle_migrator' AND sp.permission_name = N'VIEW SERVER STATE')
+    GRANT VIEW SERVER STATE TO [novelle_migrator];
 GO
 
 USE NovelleDB;
