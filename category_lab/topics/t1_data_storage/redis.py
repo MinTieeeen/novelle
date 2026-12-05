@@ -6,7 +6,7 @@ import json
 import random
 
 N_IMPORT = 500            # số chương mỗi lần nhập
-TARGET_ROWS = 1000       # số chương copy sandbox cho scenario write_bottleneck
+TARGET_ROWS = 1500       # số chương copy sandbox cho scenario write_bottleneck
 REPEAT, WARMUP = 5, 1    # số lần đo và số lần khởi động không tính
 STORY_BASE = 1_000_000
 DRAFT_TTL = 7 * 24 * 3600
@@ -144,12 +144,12 @@ def test_write_bottleneck(ctx: Ctx):
         "Đây là cách Novelle lưu bản nháp: gõ chữ không tạo lần ghi nào vào SQL Server.")
 
 #====================================================================================================================================
-EV_N = 500                      # số chương được cache
+EV_N = 1000                      # số chương được cache
 EV_LIMIT_RATIO = 0.5             # maxmemory = bộ nhớ nền + 50% dung lượng 1000 chương
 EV_HOT_RATIO = 0.2               # 20% chương là "nóng"
 EV_HOT_SHARE = 0.8               # ... và nhận 80% lượt đọc
-EV_READS = 2500                  # số lượt đọc cache-aside sau khi nạp
-EV_VIEWS = 50                   # số bộ đếm lượt xem làm "chim báo"
+EV_READS = 5000                  # số lượt đọc cache-aside sau khi nạp
+EV_VIEWS = 100                   # số bộ đếm lượt xem làm "chim báo"
 EV_CACHE_TTL = 30 * 60           # TTL của cache:chapter theo đặc tả (30 phút)
 EV_POLICIES = ("noeviction", "allkeys-lru")
 EV_SEED = 42                     # cùng chuỗi ngẫu nhiên cho mọi chính sách
@@ -233,7 +233,7 @@ def test_key_eviction(ctx: Ctx):
     k0 = ckey(0)
     s_read = ctx.bench_redis("read_chapter", lambda r: r.get(k0))    #đo dung lượng khi chưa có áp lực bộ nhớ
 
-    limit = base + int(EV_LIMIT_RATIO * dataset)  # giới hạn: nền + 50% dữ liệu, tức khoảng 500 chương
+    limit = base + int(EV_LIMIT_RATIO * storage)  # giới hạn: nền + 50% dữ liệu, tức khoảng 500 chương
     ctx.observe(f"Bộ nhớ nền {base / 2**20:.1f} MB; {EV_N} chương chiếm {dataset / 2**20:.1f} MB; "
                 f"maxmemory đặt {limit / 2**20:.1f} MB. Đọc một chương từ cache: p50 {s_read.p50:.3f} ms. "
                 f"maxmemory-samples = {_cfg(ctx, 'maxmemory-samples')} (LRU xấp xỉ bằng lấy mẫu).")
